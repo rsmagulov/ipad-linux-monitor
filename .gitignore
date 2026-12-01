@@ -15,3 +15,5 @@ reports/
 # photos dropped into the folder (may show serial numbers)
 IMG_*
 *.jpg
+# scratch files
+tmp/
