@@ -2,17 +2,20 @@
 # Signs the iPad app with your free Apple ID and installs it over the cable.
 # Run it again before the free signature expires after 7 days (you get reminded).
 # Log in once first:  plumesign account login -u YOUR_APPLE_ID
-# plumesign comes with Impactor (github.com/claration/Impactor); set PLUMESIGN
-# if it is not on PATH.
+# plumesign comes with Impactor (github.com/claration/Impactor), 2.7.3 or newer;
+# set PLUMESIGN if it is not on PATH.
 #   ipad-install [DEVICE]   DEVICE: usbmuxd device number, 1 = the first plugged in
 set -e
 DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/connector
 IPA=${IPA:-$DIR/ios/Connector.ipa} # or a Connector.ipa downloaded from the releases
-PLUMESIGN=${PLUMESIGN:-$DIR/.deps/impactor/plumesign-fixed}
-[ -x "$PLUMESIGN" ] || PLUMESIGN=plumesign
+if [ -z "$PLUMESIGN" ]; then
+    PLUMESIGN=plumesign
+    command -v plumesign >/dev/null || PLUMESIGN=$DIR/.deps/impactor/plumesign
+fi
 command -v "$PLUMESIGN" >/dev/null || {
-    echo "plumesign not found: install Impactor (github.com/claration/Impactor) or set PLUMESIGN" >&2
+    echo "plumesign not found: get plumesign-linux-x86_64 from" \
+        "github.com/claration/Impactor/releases or set PLUMESIGN" >&2
     exit 1
 }
 
@@ -29,5 +32,26 @@ if [ ! -s "$CONFIG/bundle-id" ]; then
         > "$CONFIG/bundle-id"
 fi
 
-"$PLUMESIGN" sign -p "$IPA" --apple-id --custom-identifier "$(cat "$CONFIG/bundle-id")" \
-    --register-and-install --udid "${1:-1}" 2>&1 | grep -v DEBUG
+LOG=$(mktemp)
+trap 'rm -f "$LOG"' EXIT
+# show the output as it comes and keep it for the hints below
+set +e
+{ rc=$( { { "$PLUMESIGN" sign -p "$IPA" --apple-id --custom-identifier "$(cat "$CONFIG/bundle-id")" \
+    --register-and-install --udid "${1:-1}" 2>&1; echo $? >&3; } |
+    tee "$LOG" | grep -v DEBUG >&4; } 3>&1); } 4>&1
+[ "$rc" = 0 ] && exit 0
+
+if grep -q 'Anisette error' "$LOG"; then
+    echo "
+Impactor before 2.7.2 asks a server that is gone (ani.sidestore.app). Get the newest
+plumesign-linux-x86_64 from github.com/claration/Impactor/releases and log in again." >&2
+elif grep -q 'session has expired' "$LOG"; then
+    echo "
+Apple ended the session. Log in again, then run this again:
+    $PLUMESIGN account login -u YOUR_APPLE_ID" >&2
+elif grep -q 'Device ID .* not found' "$LOG"; then
+    echo "
+The iPad is not visible over the cable. Unlock it, plug the cable in again and tap Trust;
+if 'idevice_id -l' still shows nothing:  sudo systemctl restart usbmuxd" >&2
+fi
+exit "$rc"

@@ -118,6 +118,9 @@ scripts/autostart on        # запуск вместе с сеансом (вы�
 [Impactor](https://github.com/claration/Impactor). Готовый `Connector.ipa` есть в пакете и в [Releases](../../releases):
 
 ```sh
+curl -Lo ~/.local/bin/plumesign --create-dirs \
+  https://github.com/claration/Impactor/releases/latest/download/plumesign-linux-x86_64
+chmod +x ~/.local/bin/plumesign
 plumesign account login -u ВАШ_APPLE_ID   # один раз; ввести код 2FA
 connector-ipad-install                    # iPad подключён кабелем и разблокирован
 # из папки с исходниками: IPA=~/Загрузки/Connector.ipa scripts/ipad-install
@@ -136,8 +139,12 @@ scripts/ipad-install                      # соберёт, подпишет и 
 - На iPad один раз доверьте разработчику: Настройки → Основные → Управление устройством.
 - Код 2FA: если его не показывает ни одно доверенное устройство, включите на iPad авиарежим и получите
   код в Настройки → [имя] → Пароль и безопасность → Получить код проверки.
-- В Impactor 2.7.0 вход падает с `Plist error: Serde(... <html> ...)`; нужна версия с исправлением
-  из claration/Impactor#288. `plumesign` должен быть в PATH, или задайте `PLUMESIGN=/путь/к/plumesign`.
+- Нужен Impactor **2.7.3 или новее**: в старых вход падает (`Plist error: Serde(... <html> ...)`
+  в 2.7.0) или обращается к уже закрытому серверу anisette (`Anisette error ... expected value at
+  line 1 column 1` до 2.7.2). После смены версии войдите заново. `plumesign` должен быть в PATH,
+  или задайте `PLUMESIGN=/путь/к/plumesign`.
+- `Device ID 1 not found`: разблокируйте iPad, переподключите кабель и нажмите «Доверять»; если
+  `idevice_id -l` по-прежнему пуст — `sudo systemctl restart usbmuxd`.
 - Каждому Apple ID нужен свой bundle id: уникальный создаётся при первой установке и хранится
   в `~/.config/connector/bundle-id`, поэтому следующие установки обновляют то же приложение.
 - **Бесплатная подпись живёт 7 дней.** До истечения снова запустите `scripts/ipad-install`;

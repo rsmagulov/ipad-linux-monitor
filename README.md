@@ -130,6 +130,9 @@ The app is signed with your Apple ID and installed over the cable by
 [Releases](../../releases) include the built `Connector.ipa`:
 
 ```sh
+curl -Lo ~/.local/bin/plumesign --create-dirs \
+  https://github.com/claration/Impactor/releases/latest/download/plumesign-linux-x86_64
+chmod +x ~/.local/bin/plumesign
 plumesign account login -u YOUR_APPLE_ID   # once; enter the 2FA code
 connector-ipad-install                     # with the iPad plugged in and unlocked
 # from a source checkout: IPA=~/Downloads/Connector.ipa scripts/ipad-install
@@ -148,8 +151,12 @@ scripts/ipad-install                       # builds, signs and installs
 - On the iPad, trust the developer once: Settings → General → Device Management.
 - The 2FA code: if no trusted device shows it, put the iPad in Airplane mode and get the code under
   Settings → [your name] → Password & Security → Get Verification Code.
-- Impactor 2.7.0's login fails with `Plist error: Serde(... <html> ...)`; use a release with
-  the fix from claration/Impactor#288. Put `plumesign` on your PATH or set `PLUMESIGN=/path/to/plumesign`.
+- Use Impactor **2.7.3 or newer**: older ones fail at login (`Plist error: Serde(... <html> ...)`
+  in 2.7.0) or ask an anisette server that is gone (`Anisette error ... expected value at line 1
+  column 1` before 2.7.2). After switching versions log in again. Put `plumesign` on your PATH or
+  set `PLUMESIGN=/path/to/plumesign`.
+- `Device ID 1 not found`: unlock the iPad, plug the cable in again and tap Trust; if
+  `idevice_id -l` still shows nothing, `sudo systemctl restart usbmuxd`.
 - Each Apple ID needs its own bundle id: a unique one is made on the first install and kept
   in `~/.config/connector/bundle-id`, so later installs update the same app.
 - **A free Apple ID signs for 7 days.** Run `scripts/ipad-install` again before it expires;
