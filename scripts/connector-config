@@ -34,6 +34,37 @@ connector_detect() {
     [ -n "$out" ] && echo "$out none"
 }
 
+# The kernel numbers HDMI/DP ports across all GPUs in the order their drivers
+# load, and that order can change with a kernel update: the saved HDMI-A-2 may
+# then be another GPU's port (say NVIDIA's, with the TV on it) and the spare
+# one renamed HDMI-A-1. So check the saved port on every start: it must be on a
+# GPU we may force and xrandr must still show it under the saved name.
+connector_saved_ok() {
+    # no X here (an install script, a report from a console): trust the file
+    xrandr > /dev/null 2>&1 || return 0
+    if [ "$CONNECTOR_DRM" = none ]; then
+        xrandr | awk -v o="$CONNECTOR_OUTPUT" '$1 == o { f = 1 } END { exit !f }'
+        return
+    fi
+    dir=$(ls -d /sys/class/drm/card*-"$CONNECTOR_DRM" 2>/dev/null | head -1)
+    [ -n "$dir" ] || return 1
+    card=${dir##*/}
+    card=${card%%-*}
+    drv=$(basename "$(readlink -f "/sys/class/drm/$card/device/driver")")
+    case $drv in i915 | xe | amdgpu | radeon | nouveau) ;; *) return 1 ;; esac
+    case $CONNECTOR_DRM in
+    HDMI-A-*) type=HDMI num=${CONNECTOR_DRM#HDMI-A-} ;;
+    DP-*) type=DP num=${CONNECTOR_DRM#DP-} ;;
+    *) return 1 ;;
+    esac
+    case $CONNECTOR_OUTPUT in "$type-$num" | "$type"-*-"$num") ;; *) return 1 ;; esac
+    xrandr | awk -v o="$CONNECTOR_OUTPUT" '$1 == o { f = 1 } END { exit !f }'
+}
+
+if [ -n "$CONNECTOR_OUTPUT" ] && [ -n "$CONNECTOR_DRM" ] && ! connector_saved_ok; then
+    echo "connector: the saved port $CONNECTOR_DRM ($CONNECTOR_OUTPUT) is gone or is another GPU's now, looking again" >&2
+    CONNECTOR_OUTPUT= CONNECTOR_DRM=
+fi
 if [ -z "$CONNECTOR_OUTPUT" ] || [ -z "$CONNECTOR_DRM" ]; then
     if found=$(connector_detect); then
         CONNECTOR_OUTPUT=${found% *}
