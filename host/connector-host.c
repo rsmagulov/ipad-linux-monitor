@@ -133,6 +133,10 @@ static double now_sec(void)
 
 /* ---------------------------------------------------------------- X11 */
 
+/* Adaptive capture rate (see the main loop). */
+#define ACTIVE_SECONDS 0.5
+#define IDLE_HZ 20
+
 typedef struct {
     int x, y, w, h;
 } Rect;
@@ -1728,6 +1732,13 @@ int main(int argc, char **argv)
     uint8_t *prev = NULL;      /* last frame sent, for change detection */
     size_t frame_bytes = 0;
     double next_tick = now_sec(), next_connect = 0, last_send = 0, last_idr = 0;
+    /* Adaptive capture: while the screen changes (or the iPad is touched) it is
+     * grabbed at twice the frame rate, so every frame the desktop draws is caught
+     * right away instead of beating against a fixed 60 Hz grab (dropped and
+     * doubled frames read as judder); after ACTIVE_SECONDS of stillness it drops
+     * to IDLE_HZ, which also costs less than the old fixed rate. Only changed
+     * frames are encoded, so the video is never more than the desktop draws. */
+    double last_change = 0, last_input = 0;
     int waiting_logged = 0, output_logged = 0;
 
     /* stats */
@@ -1855,9 +1866,11 @@ int main(int argc, char **argv)
         }
 
         if (link.fd >= 0 && now >= next_tick) {
-            next_tick += 1.0 / opt.fps;
+            int active = now - last_change < ACTIVE_SECONDS || now - last_input < ACTIVE_SECONDS;
+            double interval = active ? 1.0 / (2 * opt.fps) : 1.0 / IDLE_HZ;
+            next_tick += interval;
             if (next_tick < now)
-                next_tick = now + 1.0 / opt.fps;
+                next_tick = now + interval;
 
             /* Over the network, skip frames while the previous ones are still
              * on their way: queued video is what makes latency grow. */
@@ -1877,8 +1890,10 @@ int main(int argc, char **argv)
                     cursor_draw(&x, px, py);
 
                 /* Refresh at least once a second so a lost frame can't stick. */
-                int changed = in.want_keyframe || now - last_send > 1.0 ||
-                              memcmp(prev, x.img->data, frame_bytes) != 0;
+                int moved = memcmp(prev, x.img->data, frame_bytes) != 0;
+                if (moved)
+                    last_change = now;
+                int changed = in.want_keyframe || now - last_send > 1.0 || moved;
                 if (changed) {
                     memcpy(prev, x.img->data, frame_bytes);
                     double t0 = now_sec();
@@ -1939,9 +1954,14 @@ int main(int argc, char **argv)
                 link_new = 1;
                 continue;
             }
-            if (link.fd >= 0 && (pfd[0].revents & (POLLIN | POLLHUP | POLLERR)) &&
-                !input_read(&x, &in, &link))
-                goto disconnected;
+            if (link.fd >= 0 && (pfd[0].revents & (POLLIN | POLLHUP | POLLERR))) {
+                last_input = now_sec();
+                if (!input_read(&x, &in, &link))
+                    goto disconnected;
+                /* A touch usually moves something: grab at the high rate from now. */
+                if (next_tick - last_input > 1.0 / (2 * opt.fps))
+                    next_tick = last_input + 1.0 / (2 * opt.fps);
+            }
         }
         continue;
 
