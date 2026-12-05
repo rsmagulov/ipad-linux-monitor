@@ -131,6 +131,38 @@ static double now_sec(void)
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
+/* Xlib's own handlers print the error and call exit(), and exit() can hang for
+ * good in the GPU encoder's threads: the process stays, takes no connections
+ * and connector-service never restarts it. That happened on a BadMatch from
+ * XShmGetImage when the desktop set the virtual monitor back to its old size
+ * between the size query and the grab. So log the error (at most once a second)
+ * and go on: the request that failed returns 0 and its caller skips the frame.
+ * When the X server goes away, _exit so connector-service starts us again. */
+static int on_x_error(Display *dpy, XErrorEvent *e)
+{
+    static double last;
+    static int suppressed;
+    double now = now_sec();
+    if (now - last < 1.0) {
+        suppressed++;
+        return 0;
+    }
+    char text[128];
+    XGetErrorText(dpy, e->error_code, text, sizeof(text));
+    logmsg("X error: %s (request %d.%d)%s", text, e->request_code, e->minor_code,
+           suppressed ? ", more since the last one" : "");
+    last = now;
+    suppressed = 0;
+    return 0;
+}
+
+static int on_x_io_error(Display *dpy)
+{
+    (void)dpy;
+    logmsg("lost the X display");
+    _exit(1);
+}
+
 /* ---------------------------------------------------------------- X11 */
 
 typedef struct {
@@ -1670,6 +1702,8 @@ int main(int argc, char **argv)
         return 1;
     }
     x.root = DefaultRootWindow(x.dpy);
+    XSetErrorHandler(on_x_error);
+    XSetIOErrorHandler(on_x_io_error);
     {
         /* scripts/connector-display next to host/connector-host */
         char exe[3072];
@@ -1906,6 +1940,8 @@ int main(int argc, char **argv)
                     last_send = now;
                 }
             }
+            else if (x.img && enc.ctx)
+                x.geometry_dirty = 1; /* the grab failed: the output has likely changed size */
         }
 
         if (link.fd >= 0 && link.kind != LINK_USB && enc.live_rate) {
