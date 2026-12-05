@@ -6,6 +6,38 @@ CONNECTOR_CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/connector/config
 # shellcheck disable=SC1090
 [ -f "$CONNECTOR_CONFIG" ] && . "$CONNECTOR_CONFIG"
 
+# Prints the xrandr names the kernel connector in $1 (/sys/class/drm/cardN-NAME)
+# may have. X drivers name ports their own way: modesetting HDMI-2
+# for HDMI-A-2 (HDMI-1-2 on a secondary GPU), amdgpu HDMI-A-1 and DisplayPort-1,
+# counted from 0. The output's CONNECTOR_ID settles it where the driver and the
+# kernel have it (then only that output counts); an output with another
+# CONNECTOR_ID is some other port, one without it is matched by name.
+connector_outputs() {
+    _co_conn=${1##*/}
+    _co_conn=${_co_conn#*-}
+    case $_co_conn in
+    HDMI-A-*)
+        _co_num=${_co_conn#HDMI-A-}
+        _co_type='^HDMI'
+        _co_re="^(HDMI(-[0-9]+)?-$_co_num|HDMI-A(-[0-9]+)?-$((_co_num - 1)))\$"
+        ;;
+    DP-*)
+        _co_num=${_co_conn#DP-}
+        _co_type='^(DP|DisplayPort)'
+        _co_re="^(DP(-[0-9]+)?-$_co_num|DisplayPort(-[0-9]+)?-$((_co_num - 1)))\$"
+        ;;
+    *) return 1 ;;
+    esac
+    _co_id=$(cat "$1/connector_id" 2>/dev/null) || _co_id=
+    xrandr --prop 2>/dev/null | awk -v id="$_co_id" -v type="$_co_type" -v re="$_co_re" '
+        $2 ~ /connected$/ { n++; name[n] = $1; next }
+        n && $1 == "CONNECTOR_ID:" { cid[n] = $2 }
+        END {
+            for (i = 1; i <= n; i++) if (id != "" && cid[i] == id && name[i] ~ type) { print name[i]; f = 1 }
+            if (!f) for (i = 1; i <= n; i++) if ((id == "" || cid[i] == "") && name[i] ~ re) print name[i]
+        }'
+}
+
 # Prints "XRANDR_NAME DRM_NAME" of an HDMI/DP port with no monitor plugged in,
 # on a GPU whose kernel driver lets us force the port on (not NVIDIA's).
 connector_detect() {
@@ -16,14 +48,9 @@ connector_detect() {
         conn=${name#*-}
         drv=$(basename "$(readlink -f "/sys/class/drm/$card/device/driver")")
         case $drv in i915 | xe | amdgpu | radeon | nouveau) ;; *) continue ;; esac
-        case $conn in
-        HDMI-A-*) type=HDMI num=${conn#HDMI-A-} ;;
-        DP-*) type=DP num=${conn#DP-} ;;
-        *) continue ;;
-        esac
+        case $conn in HDMI-A-* | DP-*) ;; *) continue ;; esac
         [ -s "$dir/edid" ] && continue # a real monitor is plugged in there
-        # modesetting names it HDMI-2, or HDMI-1-2 when it is a secondary GPU
-        out=$(xrandr 2>/dev/null | awk -v re="^$type-([0-9]+-)?$num\$" '$2 ~ /connected$/ && $1 ~ re { print $1; exit }')
+        out=$(connector_outputs "$dir" | head -1)
         [ -n "$out" ] || continue
         echo "$out $conn"
         return 0
@@ -52,13 +79,7 @@ connector_saved_ok() {
     card=${card%%-*}
     drv=$(basename "$(readlink -f "/sys/class/drm/$card/device/driver")")
     case $drv in i915 | xe | amdgpu | radeon | nouveau) ;; *) return 1 ;; esac
-    case $CONNECTOR_DRM in
-    HDMI-A-*) type=HDMI num=${CONNECTOR_DRM#HDMI-A-} ;;
-    DP-*) type=DP num=${CONNECTOR_DRM#DP-} ;;
-    *) return 1 ;;
-    esac
-    case $CONNECTOR_OUTPUT in "$type-$num" | "$type"-*-"$num") ;; *) return 1 ;; esac
-    xrandr | awk -v o="$CONNECTOR_OUTPUT" '$1 == o { f = 1 } END { exit !f }'
+    connector_outputs "$dir" | grep -qxF "$CONNECTOR_OUTPUT"
 }
 
 if [ -n "$CONNECTOR_OUTPUT" ] && [ -n "$CONNECTOR_DRM" ] && ! connector_saved_ok; then

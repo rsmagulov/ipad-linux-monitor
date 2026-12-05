@@ -67,8 +67,12 @@ redact() {
         card=${card%%-*}
         edid=no
         [ -s "$d/edid" ] && edid=yes
-        echo "${d##*/}: $(cat "$st"), $(stat -c '%A %G' "$st"), driver $(basename "$(readlink -f "/sys/class/drm/$card/device/driver")"), monitor EDID $edid"
+        echo "${d##*/}: $(cat "$st"), $(stat -c '%A %G' "$st"), driver $(basename "$(readlink -f "/sys/class/drm/$card/device/driver")"), monitor EDID $edid, id $(cat "$d/connector_id" 2> /dev/null || echo ?)"
     done
+    echo "xrandr outputs (CONNECTOR_ID): $(xrandr --prop 2> /dev/null | awk '
+        $2 ~ /connected$/ { if (o != "") printf "%s(%s) ", o, id; o = $1; id = "?" }
+        $1 == "CONNECTOR_ID:" { id = $2 }
+        END { if (o != "") print o "(" id ")" }')"
     echo "groups: $(id -nG)"
     autostart=no
     [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/connector.desktop" ] && autostart=yes
