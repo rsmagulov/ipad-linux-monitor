@@ -84,7 +84,7 @@ connector_saved_ok() {
 
 if [ -n "$CONNECTOR_OUTPUT" ] && [ -n "$CONNECTOR_DRM" ] && ! connector_saved_ok; then
     echo "connector: the saved port $CONNECTOR_DRM ($CONNECTOR_OUTPUT) is gone or is another GPU's now, looking again" >&2
-    CONNECTOR_OUTPUT= CONNECTOR_DRM=
+    CONNECTOR_OUTPUT='' CONNECTOR_DRM=''
 fi
 if [ -z "$CONNECTOR_OUTPUT" ] || [ -z "$CONNECTOR_DRM" ]; then
     if found=$(connector_detect); then
